@@ -1,13 +1,14 @@
 import json
+import re
 import shlex
+from collections.abc import Mapping
 from importlib.resources import files
 from pathlib import Path
 
 from gwflow import Task, task_template
 
-from .inputs import TextInput
-from .parameters import CountParameters
-from .resources import Resources
+from .inputs import PaveReference
+from .resources import job_budget
 
 
 def _image(path):
@@ -23,38 +24,48 @@ def _image(path):
 
 
 @task_template
-def count_lines(
-    *,
-    text: TextInput,
-    parameters: CountParameters,
-    resources: Resources = Resources(),
-    image: str | Path | None = None,
-) -> Task:
-    """Retain the number of UTF-8 lines meeting the requested length."""
-    if not isinstance(text, TextInput) or not isinstance(parameters, CountParameters):
-        raise TypeError("Expected TextInput and CountParameters")
-    if not isinstance(resources, Resources):
-        raise TypeError("Expected Resources")
-    task = Task(inputs=[text.path])
-    target = task.target(
-        "count",
-        inputs=[text.path],
-        stage_as={"input.txt": text.path},
-        outputs=["count.txt"],
-        cores=1,
-        memory=resources.memory,
-        walltime=resources.walltime,
-        image=_image(image),
-    )
-    # Include the computation and its effective arguments in the tracked command.
-    program = (
-        "import sys\n"
-        "minimum = int(sys.argv[1])\n"
-        "with open('input.txt', encoding='utf-8') as lines:\n"
-        "    print(sum(len(line.rstrip('\\n')) >= minimum for line in lines))"
-    )
-    command = ["micromamba", "run", "-p", "/opt/conda/envs/runtime",
-               "python", "-Ic", program, str(parameters.minimum_length)]
-    target << shlex.join(command) + " > count.txt"
-    task.retain("count", source=target.output("count.txt"), path="count.txt")
+def pave(*, sample: str, mode: str, calls: Mapping, reference: PaveReference,
+         resources: Mapping, pon: str | Path | None = None, image: str | Path | None = None) -> Task:
+    """Annotate one indexed SAGE call set, applying panel-of-normals filters in somatic mode."""
+    if not isinstance(sample, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", sample):
+        raise ValueError("Invalid sample name")
+    if mode not in ("somatic", "germline"):
+        raise ValueError("mode must be somatic or germline")
+    if not isinstance(reference, PaveReference):
+        raise TypeError("reference must be a PaveReference")
+    if not isinstance(calls, Mapping) or any(calls.get(k) is None for k in ("vcf", "tbi")):
+        raise ValueError("calls requires both vcf and tbi")
+    options, heap = job_budget(resources)
+    staged = {
+        "calls.vcf.gz": calls["vcf"], "calls.vcf.gz.tbi": calls["tbi"],
+        "reference.fa": reference.fasta, "reference.fa.fai": reference.fai,
+        "reference.dict": reference.sequence_dict,
+        "ensembl/ensembl_gene_data.csv": reference.gene_data,
+        "ensembl/ensembl_trans_exon_data.csv": reference.trans_exon_data,
+    }
+    if mode == "somatic":
+        if not isinstance(pon, (str, Path)) or not Path(pon).name:
+            raise ValueError("Somatic annotation requires a pon file")
+        path = "pon.tsv.gz" if str(pon).endswith(".gz") else "pon.tsv"
+        staged[path] = pon
+        filtering = ["-pon_file", path]
+    else:
+        if pon is not None:
+            raise ValueError("pon is only used for somatic annotation")
+        filtering = ["-gnomad_no_filter"]
+    vcf = f"{sample}.pave.{mode}.vcf.gz"
+    if len(vcf + ".tbi") > 255:
+        raise ValueError("PAVE filename exceeds 255 bytes")
+    outputs = {"vcf": vcf, "tbi": vcf + ".tbi"}
+    task = Task(inputs=list(staged.values()))
+    target = task.target("process", inputs=task.inputs, stage_as=staged,
+                         outputs=list(outputs.values()), image=_image(image), **options)
+    target << shlex.join([
+        "micromamba", "run", "-p", "/opt/conda/envs/runtime", "pave", f"-Xmx{heap}m",
+        "-sample", sample, "-input_vcf", "calls.vcf.gz", "-ref_genome", "reference.fa",
+        "-ref_genome_version", "38", "-ensembl_data_dir", "ensembl", "-sequencing_type", "ILLUMINA",
+        "-process_non_pass", *filtering, "-threads", str(options["cores"]), "-output_vcf", "./" + vcf,
+    ])
+    for key, filename in outputs.items():
+        task.retain(key, source=target.output(filename), path=filename)
     return task

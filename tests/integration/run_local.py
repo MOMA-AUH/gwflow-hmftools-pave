@@ -1,6 +1,7 @@
 """Exercise the same workflow a user runs, against a fresh Conda installation."""
 
 import argparse
+import gzip
 import hashlib
 import json
 import os
@@ -17,7 +18,14 @@ from gwf.backends.local import get_socket_path
 
 ROOT = Path(__file__).resolve().parents[2]
 GWFLOW = Path(sys.prefix, "bin", "gwflow")
-TASK = "summary__example"
+MODES = ("somatic", "germline")
+
+
+def container(work, image, *args):
+    return subprocess.check_output([
+        "apptainer", "exec", "--cleanenv", "--bind", f"{work}:/fixture", "--pwd", "/fixture",
+        str(image), "micromamba", "run", "-p", "/opt/conda/envs/runtime", *args,
+    ], text=True)
 
 
 def gwflow(*args):
@@ -25,33 +33,44 @@ def gwflow(*args):
                           stdout=subprocess.PIPE if "--json" in args else None)
 
 
-def status():
-    row, = json.loads(gwflow("status", TASK, "--json").stdout)["tasks"]
-    return row
-
-
 def exercise(work):
-    def run(expected):
-        gwflow("run", TASK)
-        gwflow("wait", TASK, "--interval", "1", "--timeout", "600")
-        assert (work / "results/summary/count.txt").read_text() == f"{expected}\n"
-        row = status()
-        assert row["next_action"] == "reuse" and row["attempt_id"], row
-        return row["attempt_id"]
+    def check(mode):
+        path = work / "results" / mode / f"Case-T.pave.{mode}.vcf.gz"
+        with gzip.open(path, "rt") as stream:
+            rows = [line.rstrip().split("\t") for line in stream if not line.startswith("##")]
+        row, = rows[1:]
+        assert "IMPACT=TEST21,ENSTTEST21," in row[7], row
+        assert row[6] == ("PON" if mode == "somatic" else "PASS"), row
+        with gzip.open(str(path) + ".tbi", "rb") as stream:
+            assert stream.read(4) == b"TBI\x01"
 
-    first = run(2)
-    gwflow("clean", TASK, "--delete")
-    assert status()["next_action"] == "reuse"
-    assert run(2) == first
-    (work / "profile.toml").write_text("[count]\nminimum_length = 2\n")
-    assert status()["next_action"] == "run"
-    second = run(1)
-    assert first != second
-    return {"initial_attempt": first, "changed_attempt": second}
+    def run():
+        gwflow("run")
+        gwflow("wait", "--interval", "1", "--timeout", "600")
+        attempts = {}
+        for mode in MODES:
+            check(mode)
+            row, = json.loads(gwflow("status", "pave__" + mode, "--json").stdout)["tasks"]
+            assert row["next_action"] == "reuse" and row["attempt_id"], row
+            attempts[mode] = row["attempt_id"]
+        return attempts
+
+    first = run()
+    for mode in MODES:
+        gwflow("clean", "pave__" + mode, "--delete")
+        check(mode)
+    assert run() == first
+    with (work / "data/pon.tsv").open("a") as out:
+        print("chr21\t55000\tT\tG\t11\t8\t55", file=out)
+    changed = run()
+    assert first["germline"] == changed["germline"]
+    assert first["somatic"] != changed["somatic"]
+    return {"initial_attempts": first, "changed_attempts": changed}
 
 
 def setup(work, image):
-    for name in ("workflow.py", "profile.toml", "lines.txt"):
+    container(work, image, "python", "-Ic", (ROOT / "example/prepare.py").read_text())
+    for name in ("workflow.py", "profile.toml"):
         shutil.copy(ROOT / "example" / name, work)
     package = files("gwflow_hmftools_pave")
     assert Path(package).resolve().is_relative_to(Path(sys.prefix).resolve())

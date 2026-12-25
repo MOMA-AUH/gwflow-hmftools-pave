@@ -3,17 +3,22 @@ import tomllib
 from pathlib import Path
 
 from gwflow import Workflow
-from gwflow_hmftools_pave import CountParameters, TextInput, count_lines
+from gwflow_hmftools_pave import PaveReference, pave
 
 profile = tomllib.loads(Path(__file__).with_name("profile.toml").read_text())
 gwf = Workflow(defaults={"cores": 1, "memory": "1g", "walltime": "00:10:00"})
-gwf.task(
-    count_lines(
-        text=TextInput("lines.txt"),
-        parameters=CountParameters(**profile["count"]),
-        image=os.environ.get("WORKFLOW_SIF"),
-    ),
-    alias="summary",
-    key="example",
-    result_dir="summary",
-)
+for mode in ("somatic", "germline"):
+    gwf.task(
+        pave(
+            sample="Case-T",
+            mode=mode,
+            calls={"vcf": f"data/{mode}.vcf.gz", "tbi": f"data/{mode}.vcf.gz.tbi"},
+            reference=PaveReference("data/ref.fa", "data/ref.fa.fai", "data/ref.dict",
+                                    "data/genes.csv", "data/exons.csv"),
+            pon="data/pon.tsv" if mode == "somatic" else None,
+            resources=profile["resources"],
+            image=os.environ.get("WORKFLOW_SIF"),
+        ),
+        key=mode,
+        result_dir=mode,
+    )

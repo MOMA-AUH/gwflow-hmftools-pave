@@ -1,6 +1,6 @@
-from .inputs import TextInput
-from .parameters import CountParameters
-from .resources import Resources
-from .task import count_lines
+"""Annotate SAGE variants with PAVE."""
 
-__all__ = ["TextInput", "CountParameters", "Resources", "count_lines"]
+from .inputs import PaveReference
+from .task import pave
+
+__all__ = ["PaveReference", "pave"]
