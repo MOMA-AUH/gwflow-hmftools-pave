@@ -1,5 +1,7 @@
 # gwflow-hmftools-pave
 
+Supply PaveAnnotations to annotate both modes with ClinVar and mappability. Somatic mode uses gnomAD frequencies and germline mode uses blocklisted intervals and sites.
+
 Annotate paired GRCh38 SAGE calls with PAVE 1.9.1. Supply the tumor sample
 identifier in both modes, the indexed reference, dictionary, and two HMF
 Ensembl cache files. Pass the corresponding SAGE task outputs as `calls`.
@@ -7,8 +9,8 @@ Somatic mode requires a build-matched HMF panel of normals as `pon`
 (TSV or gzipped TSV). Omit it for germline. See [both calls](example/workflow.py).
 
 Each task retains `vcf` and `tbi`. Inspect FILTER before using a variant.
-The task annotates nonpassing records and preserves them. This initial
-version omits gnomAD, ClinVar, mappability, and blocklist annotations.
+The task annotates nonpassing records and preserves them. Pass a single HMF gnomAD frequency CSV or a tuple of 24 per-chromosome
+CSV files in GRCh38 order (1 through 22, X, and Y). Gzip is supported.
 Scientific agreement with the upstream pipeline has not been evaluated.
 
 ## Install for a workflow

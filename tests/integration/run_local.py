@@ -40,6 +40,8 @@ def exercise(work):
             rows = [line.rstrip().split("\t") for line in stream if not line.startswith("##")]
         row, = rows[1:]
         assert "IMPACT=TEST21,ENSTTEST21," in row[7], row
+        assert "MAPPABILITY=0.990" in row[7]
+        assert ("GND_FREQ=" in row[7]) == (mode == "somatic")
         assert row[6] == ("PON" if mode == "somatic" else "PASS"), row
         with gzip.open(str(path) + ".tbi", "rb") as stream:
             assert stream.read(4) == b"TBI\x01"
