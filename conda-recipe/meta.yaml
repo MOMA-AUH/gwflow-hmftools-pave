@@ -27,6 +27,7 @@ test:
     - gwflow_hmftools_pave
   commands:
     - python -c "from gwflow_hmftools_pave import PaveReference, pave"
+    - python -c "from inspect import signature; from gwflow_hmftools_pave import pave; assert set(['annotations']) <= signature(pave).parameters.keys()"
     - python -c "import json; from importlib.resources import files; json.loads(files('gwflow_hmftools_pave').joinpath('image-manifest.json').read_text())"
 
 about:

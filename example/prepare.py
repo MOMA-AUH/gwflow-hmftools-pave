@@ -27,3 +27,13 @@ for mode, pos in [('somatic', 50100), ('germline', 30100)]:
 (data / 'pon.tsv').write_text(
     'Chromosome\tPosition\tRef\tAlt\tSampleCount\tMaxSampleReadCount\tTotalReadCount\n'
     'chr21\t50100\tT\tC\t11\t8\t55\n')
+
+
+# Test-only annotations. The cohort has one matching somatic allele.
+(data / "gnomad.csv").write_text("Chromosome,Position,Ref,Alt,Frequency\nchr21,50100,T,C,0.00001\n")
+(data / "map.bed").write_text("chr21\t0\t101000\t0.99\n")
+(data / "block.bed").write_text("chr21\t1000\t1100\n")
+header = ("##fileformat=VCFv4.2\n##contig=<ID=chr21,length=101000>\n"
+          "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n")
+(data / "block.vcf").write_text(header + "chr21\t500\t.\tT\tC\t.\tPASS\t.\n")
+(data / "clinvar.vcf").write_text(header)

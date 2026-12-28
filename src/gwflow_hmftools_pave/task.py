@@ -7,7 +7,7 @@ from pathlib import Path
 
 from gwflow import Task, task_template
 
-from .inputs import PaveReference
+from .inputs import PaveAnnotations, PaveReference
 from .resources import job_budget
 
 
@@ -25,7 +25,8 @@ def _image(path):
 
 @task_template
 def pave(*, sample: str, mode: str, calls: Mapping, reference: PaveReference,
-         resources: Mapping, pon: str | Path | None = None, image: str | Path | None = None) -> Task:
+         resources: Mapping, pon: str | Path | None = None, annotations: PaveAnnotations | None = None,
+         image: str | Path | None = None) -> Task:
     """Annotate one indexed SAGE call set, applying panel-of-normals filters in somatic mode."""
     if not isinstance(sample, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", sample):
         raise ValueError("Invalid sample name")
@@ -57,6 +58,31 @@ def pave(*, sample: str, mode: str, calls: Mapping, reference: PaveReference,
     if len(vcf + ".tbi") > 255:
         raise ValueError("PAVE filename exceeds 255 bytes")
     outputs = {"vcf": vcf, "tbi": vcf + ".tbi"}
+    extra = []
+    if annotations is not None:
+        if not isinstance(annotations, PaveAnnotations):
+            raise TypeError("annotations must be PaveAnnotations")
+        files_to_stage = [
+            ("-clinvar_vcf", "clinvar.vcf", annotations.clinvar),
+            ("-mappability_bed", "mappability.bed", annotations.mappability),
+        ]
+        if mode == "germline":
+            files_to_stage.extend([
+                ("-blacklist_bed", "blocklist.bed", annotations.blocklist_regions),
+                ("-blacklist_vcf", "blocklist.vcf", annotations.blocklist_sites),
+            ])
+        elif isinstance(annotations.gnomad, tuple):
+            for chrom, path in zip((*range(1, 23), "X", "Y"), annotations.gnomad, strict=True):
+                suffix = ".gz" if str(path).endswith(".gz") else ""
+                staged[f"gnomad/gnomad_variants_chr{chrom}_v38.csv{suffix}"] = path
+            extra.extend(["-gnomad_freq_dir", "gnomad/"])
+        else:
+            files_to_stage.append(("-gnomad_freq_file", "gnomad.csv", annotations.gnomad))
+        for option, name, path in files_to_stage:
+            if str(path).endswith(".gz"):
+                name += ".gz"
+            staged[name] = path
+            extra.extend([option, name])
     task = Task(inputs=list(staged.values()))
     target = task.target("process", inputs=task.inputs, stage_as=staged,
                          outputs=list(outputs.values()), image=_image(image), **options)
@@ -64,7 +90,7 @@ def pave(*, sample: str, mode: str, calls: Mapping, reference: PaveReference,
         "micromamba", "run", "-p", "/opt/conda/envs/runtime", "pave", f"-Xmx{heap}m",
         "-sample", sample, "-input_vcf", "calls.vcf.gz", "-ref_genome", "reference.fa",
         "-ref_genome_version", "38", "-ensembl_data_dir", "ensembl", "-sequencing_type", "ILLUMINA",
-        "-process_non_pass", *filtering, "-threads", str(options["cores"]), "-output_vcf", "./" + vcf,
+        "-process_non_pass", *filtering, *extra, "-threads", str(options["cores"]), "-output_vcf", "./" + vcf,
     ])
     for key, filename in outputs.items():
         task.retain(key, source=target.output(filename), path=filename)

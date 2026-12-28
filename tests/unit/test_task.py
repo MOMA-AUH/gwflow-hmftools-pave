@@ -13,6 +13,20 @@ def build(**changes):
 
 
 class PaveTests(unittest.TestCase):
+    def test_annotations_for_each_mode(self):
+        from gwflow_hmftools_pave import PaveAnnotations
+        paths = tuple(f"chr{i}.csv.gz" for i in (*range(1, 23), "X", "Y"))
+        refs = PaveAnnotations("clin.vcf.gz", "map.bed", paths, "regions.bed", "sites.vcf")
+        tumor = build(pon="pon", annotations=refs).targets["process"]
+        self.assertIn("-gnomad_freq_dir", tumor.spec)
+        self.assertEqual(tumor.stage_as["gnomad/gnomad_variants_chrX_v38.csv.gz"], "chrX.csv.gz")
+        self.assertNotIn("regions.bed", tumor.inputs)
+        normal = build(mode="germline", annotations=refs).targets["process"]
+        self.assertIn("regions.bed", normal.inputs)
+        self.assertNotIn("chrX.csv.gz", normal.inputs)
+        with self.assertRaisesRegex(ValueError, "24"):
+            PaveAnnotations("c", "m", paths[:2], "r", "s")
+
     def test_annotate_both_modes(self):
         for mode in ("somatic", "germline"):
             task = build(mode=mode, pon="panel.tsv" if mode == "somatic" else None)
